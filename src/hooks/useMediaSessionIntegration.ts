@@ -14,6 +14,9 @@ const artworkCache = new Map<string, boolean>();
 /** 锁屏/灵动岛快进快退的默认步长（秒），与 iOS 系统默认一致 */
 const SEEK_STEP_SECONDS = 15;
 
+/** 原生注入与 MediaSession 动作双通道的切歌去重窗口 */
+const SKIP_DEDUPE_MS = 500;
+
 /**
  * 通知栏上的自定义按钮，不属于 MediaSession 标准动作，需要插件原生支持。
  * - like：喜欢 / 取消喜欢，图标随收藏状态切换
@@ -79,6 +82,31 @@ export function sanitizeMediaSessionArtworkUrl(
     return parsed.toString();
   } catch {
     return null;
+  }
+}
+
+/**
+ * 锁屏/CarPlay 的切歌入口有两个：WebKit MediaSession 动作与原生
+ * MPRemoteCommandCenter 注入（iOS 壳在系统命令上直接 evaluateJavaScript）。
+ * 两者可能同时触发，用时间戳去重，避免一次按键跳两首。
+ */
+let lastSkipAt = 0;
+function skipWithDedupe(delta: number) {
+  const now = Date.now();
+  if (now - lastSkipAt < SKIP_DEDUPE_MS) return;
+  lastSkipAt = now;
+
+  const { queue, currentIndex, setCurrentIndexAndPlay } =
+    useMusicStore.getState();
+  if (!queue.length) return;
+  const next = currentIndex + delta;
+  setCurrentIndexAndPlay(next < 0 ? queue.length - 1 : next % queue.length);
+}
+
+declare global {
+  interface Window {
+    /** iOS 原生壳注入切歌：1=下一首，-1=上一首 */
+    __oneMusicSkip?: (delta: number) => void;
   }
 }
 
@@ -223,23 +251,13 @@ export function useMediaSessionIntegration(
       [
         "previoustrack",
         () => {
-          const { queue, currentIndex } = useMusicStore.getState();
-          const prevIndex = currentIndex - 1;
-          useMusicStore
-            .getState()
-            .setCurrentIndexAndPlay(
-              prevIndex < 0 ? queue.length - 1 : prevIndex
-            );
+          skipWithDedupe(-1);
         },
       ],
       [
         "nexttrack",
         () => {
-          const { queue, currentIndex } = useMusicStore.getState();
-          if (queue.length > 0) {
-            const nextIndex = (currentIndex + 1) % queue.length;
-            useMusicStore.getState().setCurrentIndexAndPlay(nextIndex);
-          }
+          skipWithDedupe(1);
         },
       ],
       [
@@ -318,4 +336,12 @@ export function useMediaSessionIntegration(
       }
     }
   }, [audioRef]);
+
+  // iOS 原生壳在 MPRemoteCommandCenter 上收到切歌时注入调用，绕开 WebKit 路由失效
+  useEffect(() => {
+    window.__oneMusicSkip = (delta: number) => skipWithDedupe(delta);
+    return () => {
+      delete window.__oneMusicSkip;
+    };
+  }, []);
 }

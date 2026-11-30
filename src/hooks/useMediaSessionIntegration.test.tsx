@@ -370,4 +370,37 @@ describe("useMediaSessionIntegration", () => {
       cleanup();
     });
   });
+
+  describe("原生壳注入切歌（window.__oneMusicSkip）", () => {
+    const track = (id: string) => ({
+      id,
+      name: `S-${id}`,
+      artist: ["A"],
+      album: "Al",
+      pic_id: id,
+      url_id: id,
+      lyric_id: id,
+      source: "netease" as const,
+    });
+
+    it("注入入口切下一首/上一首，500ms 内重复触发被去重", async () => {
+      const cleanup = await renderHook(null);
+      useMusicStore.setState({
+        queue: [track("a"), track("b"), track("c")],
+        currentIndex: 1,
+      });
+
+      expect(typeof window.__oneMusicSkip).toBe("function");
+
+      act(() => window.__oneMusicSkip?.(1));
+      expect(useMusicStore.getState().currentIndex).toBe(2);
+
+      // 原生注入与 MediaSession 动作可能同时到达，去重防止跳两首
+      act(() => window.__oneMusicSkip?.(1));
+      expect(useMusicStore.getState().currentIndex).toBe(2);
+
+      cleanup();
+      expect(window.__oneMusicSkip).toBeUndefined();
+    });
+  });
 });

@@ -8,8 +8,11 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         guard let windowScene = scene as? UIWindowScene else { return }
 
         window = UIWindow(windowScene: windowScene)
-        window?.rootViewController = CAPBridgeViewController()
+        let rootVC = CAPBridgeViewController()
+        window?.rootViewController = rootVC
         window?.makeKeyAndVisible()
+
+        MediaCommandBridge.shared.attach(webView: rootVC.webView)
 
         SceneDelegateProxy.shared.scene(scene, willConnectTo: session, options: connectionOptions)
     }
