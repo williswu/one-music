@@ -1,11 +1,17 @@
 import UIKit
 import Capacitor
+import AVFoundation
 
 class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     var window: UIWindow?
 
     func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options connectionOptions: UIScene.ConnectionOptions) {
         guard let windowScene = scene as? UIWindowScene else { return }
+
+        // WKWebView 的 MediaSession 只为 .playback 类别的音频发布锁屏/灵动岛
+        // 播控命令；不设类别时会话停留在 .soloAmbient，锁屏只剩 ±10s 快进快退。
+        try? AVAudioSession.sharedInstance().setCategory(.playback, options: [.duckOthers])
+        try? AVAudioSession.sharedInstance().setActive(true)
 
         window = UIWindow(windowScene: windowScene)
         let rootVC = CAPBridgeViewController()
