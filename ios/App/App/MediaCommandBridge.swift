@@ -9,6 +9,9 @@ import MediaPlayer
 /// 这里直接在 MPRemoteCommandCenter 上挂原生 target 并强制启用命令，收到事件后
 /// evaluateJavaScript 调用 window.__oneMusicSkip。JS 侧与 MediaSession 动作共用
 /// 500ms 去重，两条通道同时到达也只切一首。
+///
+/// 主通道现为 OneMusicMediaPlugin（原生维护 MPNowPlayingInfoCenter 并统一回调）；
+/// 本 bridge 保留为插件不可用时的兜底——两条通道都挂 target 时 JS 侧去重兜住重复。
 final class MediaCommandBridge {
 
     static let shared = MediaCommandBridge()
@@ -32,7 +35,6 @@ final class MediaCommandBridge {
             self?.skip(-1)
             return .success
         }
-        // WebKit 可能把命令置灰（锁屏按钮随之消失），这里显式保持可用
         center.nextTrackCommand.isEnabled = true
         center.previousTrackCommand.isEnabled = true
     }
@@ -43,6 +45,9 @@ final class MediaCommandBridge {
         center.nextTrackCommand.isEnabled = true
         center.previousTrackCommand.isEnabled = true
 
-        webView?.evaluateJavaScript("window.__oneMusicSkip && window.__oneMusicSkip(\(delta))", completionHandler: nil)
+        webView?.evaluateJavaScript(
+            "window.__oneMusicSkip && window.__oneMusicSkip(\(delta))",
+            completionHandler: nil
+        )
     }
 }

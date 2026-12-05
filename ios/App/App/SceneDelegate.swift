@@ -18,6 +18,7 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         window?.rootViewController = rootVC
         window?.makeKeyAndVisible()
 
+        OneMusicMediaPlugin.sharedWebView = rootVC.webView
         MediaCommandBridge.shared.attach(webView: rootVC.webView)
 
         SceneDelegateProxy.shared.scene(scene, willConnectTo: session, options: connectionOptions)

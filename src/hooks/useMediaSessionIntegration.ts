@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { useMusicStore } from "@/store/music-store";
 import {
   MediaSession,
@@ -7,6 +7,10 @@ import {
 } from "@jofr/capacitor-media-session";
 import { forceHttps } from "@otter-music/shared";
 import { IS_NATIVE } from "@/lib/api/config";
+import {
+  isOneMusicMediaSupported,
+  OneMusicMedia,
+} from "@/plugins/onemusic-media";
 import { logger } from "@/lib/logger";
 
 const artworkCache = new Map<string, boolean>();
@@ -107,6 +111,8 @@ declare global {
   interface Window {
     /** iOS 原生壳注入切歌：1=下一首，-1=上一首 */
     __oneMusicSkip?: (delta: number) => void;
+    /** iOS 原生壳注入播放/暂停切换（锁屏中键、线控、蓝牙） */
+    __oneMusicPlayPause?: () => void;
   }
 }
 
@@ -120,6 +126,11 @@ export function useMediaSessionIntegration(
   const isRepeat = useMusicStore((s) => s.isRepeat);
   const isShuffle = useMusicStore((s) => s.isShuffle);
   const favorites = useMusicStore((s) => s.favorites);
+  const [sanitizedArtwork, setSanitizedArtwork] = useState<
+    {
+      src: string;
+    }[]
+  >([]);
 
   const currentTrackId = currentTrack?.id;
   const isCurrentTrackFavorite = currentTrackId
@@ -158,6 +169,8 @@ export function useMediaSessionIntegration(
             safeArtwork = [{ src: safeArtworkUrl }];
           }
         }
+
+        setSanitizedArtwork(safeArtwork);
 
         await MediaSession.setMetadata({
           title: currentTrack.name || "Unknown Track",
@@ -344,4 +357,70 @@ export function useMediaSessionIntegration(
       delete window.__oneMusicSkip;
     };
   }, []);
+
+  // iOS 原生壳的播放/暂停命令（锁屏中键、线控、蓝牙）注入调用
+  useEffect(() => {
+    window.__oneMusicPlayPause = () => {
+      const state = useMusicStore.getState();
+      const audio = audioRef.current;
+      if (!audio) return;
+      if (audio.paused) {
+        state.setUserGesture();
+        void audio.play();
+      } else {
+        audio.pause();
+      }
+    };
+    return () => {
+      delete window.__oneMusicPlayPause;
+    };
+  }, [audioRef]);
+
+  // iOS 锁屏/CarPlay 数据源：原生 MPNowPlayingInfoCenter 不依赖 WKWebView
+  // MediaSession，曲目信息、播放状态与进度全部经 OneMusicMedia 插件推送。
+  useEffect(() => {
+    if (!IS_NATIVE || !isOneMusicMediaSupported()) return;
+    if (!currentTrack) return;
+
+    const pushNowPlaying = () => {
+      const audio = audioRef.current;
+      void OneMusicMedia.setNowPlaying({
+        title: currentTrack.name || "Unknown Track",
+        artist: currentTrack.artist?.join("/") || "Unknown Artist",
+        album: currentTrack.album || "",
+        playbackState: audio && !audio.paused ? "playing" : "paused",
+        elapsedTime: audio?.currentTime ?? undefined,
+        duration:
+          audio && Number.isFinite(audio.duration) && audio.duration > 0
+            ? audio.duration
+            : undefined,
+        artwork: sanitizedArtwork,
+      }).catch((e) =>
+        logger.error("MediaSession", "OneMusicMedia setNowPlaying error:", e)
+      );
+    };
+
+    const playbackEvents: Array<keyof HTMLMediaElementEventMap> = [
+      "play",
+      "pause",
+      "ended",
+      "waiting",
+      "stalled",
+      "error",
+    ];
+    playbackEvents.forEach((event) => {
+      audioRef.current?.addEventListener(event, pushNowPlaying);
+    });
+    pushNowPlaying();
+
+    // 播放进度：约 1s 节流推一次，锁屏进度条与快进快退依赖它
+    const positionTimer = window.setInterval(pushNowPlaying, 1000);
+
+    return () => {
+      window.clearInterval(positionTimer);
+      playbackEvents.forEach((event) => {
+        audioRef.current?.removeEventListener(event, pushNowPlaying);
+      });
+    };
+  }, [currentTrack, sanitizedArtwork, audioRef]);
 }

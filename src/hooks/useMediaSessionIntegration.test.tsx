@@ -31,6 +31,20 @@ vi.mock("@jofr/capacitor-media-session", () => ({
   },
 }));
 
+const onemusicMediaMocks = vi.hoisted(() => ({
+  setNowPlaying: vi.fn().mockResolvedValue(undefined),
+}));
+
+vi.mock("@/plugins/onemusic-media", () => ({
+  OneMusicMedia: {
+    setNowPlaying: onemusicMediaMocks.setNowPlaying,
+  },
+  isOneMusicMediaSupported: () => true,
+}));
+
+// 原生端会 fetch 封面做有效性校验（prefetchArtwork），jsdom 环境统一 mock 成有效
+const originalFetch = globalThis.fetch;
+
 const configMocks = vi.hoisted(() => ({ isNative: false }));
 
 vi.mock("@/lib/api/config", async (importOriginal) => ({
@@ -53,6 +67,10 @@ describe("useMediaSessionIntegration", () => {
       configurable: true,
       value: true,
     });
+    globalThis.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      headers: { get: () => "image/jpeg" },
+    }) as unknown as typeof fetch;
 
     useMusicStore.setState({
       queue: [],
@@ -69,6 +87,7 @@ describe("useMediaSessionIntegration", () => {
       configurable: true,
       value: originalOnLine,
     });
+    globalThis.fetch = originalFetch;
   });
 
   const renderHook = async (coverUrl: string | null | undefined) => {
@@ -401,6 +420,137 @@ describe("useMediaSessionIntegration", () => {
 
       cleanup();
       expect(window.__oneMusicSkip).toBeUndefined();
+    });
+  });
+
+  describe("iOS 原生锁屏数据源（OneMusicMedia）", () => {
+    const track = {
+      id: "s1",
+      name: "S",
+      artist: ["A"],
+      album: "Al",
+      pic_id: "p",
+      url_id: "u",
+      lyric_id: "l",
+      source: "netease" as const,
+    };
+
+    it("原生端把曲目信息与播放状态推给 OneMusicMedia", async () => {
+      configMocks.isNative = true;
+      useMusicStore.setState({
+        queue: [track],
+        currentIndex: 0,
+        hasUserGesture: true,
+      });
+
+      const cleanup = await renderHook(null);
+
+      expect(onemusicMediaMocks.setNowPlaying).toHaveBeenCalledWith({
+        title: "S",
+        artist: "A",
+        album: "Al",
+        playbackState: "paused",
+        elapsedTime: 0,
+        duration: undefined,
+        artwork: [],
+      });
+
+      cleanup();
+    });
+
+    it("播放状态变化后再次推送", async () => {
+      configMocks.isNative = true;
+      useMusicStore.setState({
+        queue: [track],
+        currentIndex: 0,
+        hasUserGesture: true,
+      });
+
+      const audio = document.createElement("audio");
+      const audioRef = {
+        current: audio,
+      } as React.RefObject<HTMLAudioElement | null>;
+
+      const container = document.createElement("div");
+      document.body.appendChild(container);
+      const root = createRoot(container);
+      function TestHarness() {
+        useMediaSessionIntegration(audioRef, null);
+        return null;
+      }
+      await act(async () => {
+        root.render(<TestHarness />);
+        await Promise.resolve();
+      });
+
+      onemusicMediaMocks.setNowPlaying.mockClear();
+      // jsdom 的 detached audio.play() 不改变 paused 状态，直接置为播放态再派发事件
+      Object.defineProperty(audio, "paused", { value: false });
+      act(() => {
+        audio.dispatchEvent(new Event("play"));
+      });
+      expect(onemusicMediaMocks.setNowPlaying).toHaveBeenCalledWith(
+        expect.objectContaining({ playbackState: "playing" })
+      );
+
+      act(() => {
+        root.unmount();
+      });
+      container.remove();
+    });
+
+    it("Web 端不推送 OneMusicMedia", async () => {
+      configMocks.isNative = false;
+      useMusicStore.setState({
+        queue: [track],
+        currentIndex: 0,
+        hasUserGesture: true,
+      });
+
+      const cleanup = await renderHook(null);
+
+      expect(onemusicMediaMocks.setNowPlaying).not.toHaveBeenCalled();
+
+      cleanup();
+    });
+  });
+
+  describe("原生壳注入播放/暂停（window.__oneMusicPlayPause）", () => {
+    it("暂停时注入播放，播放时注入暂停", async () => {
+      const audio = document.createElement("audio");
+      const audioRef = {
+        current: audio,
+      } as React.RefObject<HTMLAudioElement | null>;
+
+      const container = document.createElement("div");
+      document.body.appendChild(container);
+      const root = createRoot(container);
+      function TestHarness() {
+        useMediaSessionIntegration(audioRef, null);
+        return null;
+      }
+      await act(async () => {
+        root.render(<TestHarness />);
+        await Promise.resolve();
+      });
+
+      expect(typeof window.__oneMusicPlayPause).toBe("function");
+
+      // 暂停态 → 播放：audio.play 走 promise，jsdom 会拒绝，只需不抛
+      act(() => window.__oneMusicPlayPause?.());
+      expect(audio.paused).toBe(true);
+
+      // 播放态 → 暂停
+      Object.defineProperty(audio, "paused", { value: false });
+      const pauseSpy = vi.spyOn(audio, "pause");
+      act(() => window.__oneMusicPlayPause?.());
+      expect(pauseSpy).toHaveBeenCalled();
+
+      act(() => {
+        root.unmount();
+      });
+      container.remove();
+      expect(window.__oneMusicPlayPause).toBeUndefined();
     });
   });
 });
