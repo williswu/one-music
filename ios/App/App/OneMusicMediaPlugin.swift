@@ -11,9 +11,18 @@ import UIKit
 /// JS 经本插件把曲目信息、播放状态、进度推过来，命令回调经 window.__oneMusicSkip /
 /// __oneMusicPlayPause 回投 WebView（JS 侧 500ms 去重，双通道不重复触发）。
 /// CarPlay 的 CPNowPlayingTemplate 镜像的正是 MPNowPlayingInfoCenter，同样受益。
-@objc class OneMusicMediaPlugin: CAPPlugin {
+@objc(OneMusicMediaPlugin)
+class OneMusicMediaPlugin: CAPPlugin, CAPBridgedPlugin {
+    public let identifier = "OneMusicMediaPlugin"
+    public let jsName = "OneMusicMedia"
+    public let pluginMethods: [CAPPluginMethod] = [
+        CAPPluginMethod(name: "setNowPlaying", returnType: CAPPluginReturnPromise)
+    ]
 
     private var commandsEnabled = false
+    private var cachedArtworkUrl: String?
+    private var cachedArtwork: MPMediaItemArtwork?
+    private var inFlightArtworkUrl: String?
 
     /// SceneDelegate 在 attach 时注入的 webview；插件实例与命令生命周期分离，
     /// 命令回调需要它来回投 JS。
@@ -51,23 +60,40 @@ import UIKit
         let playing = call.getString("playbackState") == "playing"
         info[MPNowPlayingInfoPropertyPlaybackRate] = playing ? 1.0 : 0.0
 
-        if let artwork = call.getObject("artwork") as? [[String: Any]],
-           let urlString = artwork.first?["src"] as? String,
-           let url = URL(string: urlString) {
-            fetchArtwork(url) { image in
-                guard let image else { return }
-                var latest = info
-                latest[MPMediaItemPropertyArtwork] = MPMediaItemArtwork(
-                    boundsSize: image.size
-                ) { _ in image }
-                MPNowPlayingInfoCenter.default().nowPlayingInfo = latest
-            }
-        }
+        let urlString = call.getArray("artwork", JSObject.self)?.first?["src"] as? String
 
-        MPNowPlayingInfoCenter.default().nowPlayingInfo = info
-        // 有正在播放信息即保持切歌/播放键可用，不依赖 WebKit 的启用状态
-        refreshCommandState(hasNowPlaying: true)
-        call.resolve()
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+
+            if let urlString, !urlString.isEmpty {
+                if urlString == self.cachedArtworkUrl, let cached = self.cachedArtwork {
+                    info[MPMediaItemPropertyArtwork] = cached
+                } else if self.inFlightArtworkUrl != urlString, let url = URL(string: urlString) {
+                    self.inFlightArtworkUrl = urlString
+                    self.fetchArtwork(url) { [weak self] image in
+                        guard let self else { return }
+                        if self.inFlightArtworkUrl == urlString {
+                            self.inFlightArtworkUrl = nil
+                        }
+                        guard let image else { return }
+                        let artwork = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
+                        self.cachedArtworkUrl = urlString
+                        self.cachedArtwork = artwork
+                        var latest = MPNowPlayingInfoCenter.default().nowPlayingInfo ?? info
+                        latest[MPMediaItemPropertyArtwork] = artwork
+                        MPNowPlayingInfoCenter.default().nowPlayingInfo = latest
+                    }
+                }
+            } else {
+                self.cachedArtworkUrl = nil
+                self.cachedArtwork = nil
+            }
+
+            MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+            // 有正在播放信息即保持切歌/播放键可用，不依赖 WebKit 的启用状态
+            self.refreshCommandState(hasNowPlaying: true)
+            call.resolve()
+        }
     }
 
     private func fetchArtwork(_ url: URL, completion: @escaping (UIImage?) -> Void) {
@@ -94,15 +120,15 @@ import UIKit
         }
         // play/pause/toggle：锁屏与线控的中键事件；toggle 同时覆盖蓝牙 AVRCP
         center.playCommand.addTarget { [weak self] _ in
-            self?.togglePlayPause()
+            self?.playPause("play")
             return .success
         }
         center.pauseCommand.addTarget { [weak self] _ in
-            self?.togglePlayPause()
+            self?.playPause("pause")
             return .success
         }
         center.togglePlayPauseCommand.addTarget { [weak self] _ in
-            self?.togglePlayPause()
+            self?.playPause("toggle")
             return .success
         }
     }
@@ -129,12 +155,14 @@ import UIKit
         inject("window.__oneMusicSkip && window.__oneMusicSkip(\(delta))")
     }
 
-    private func togglePlayPause() {
-        inject("window.__oneMusicPlayPause && window.__oneMusicPlayPause()")
+    private func playPause(_ action: String) {
+        inject("window.__oneMusicPlayPause && window.__oneMusicPlayPause('\(action)')")
     }
 
     private func inject(_ script: String) {
-        let webView = OneMusicMediaPlugin.sharedWebView ?? self.webView
-        webView?.evaluateJavaScript(script, completionHandler: nil)
+        DispatchQueue.main.async { [weak self] in
+            let webView = self?.webView ?? self?.bridge?.webView ?? OneMusicMediaPlugin.sharedWebView
+            webView?.evaluateJavaScript(script, completionHandler: nil)
+        }
     }
 }

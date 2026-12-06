@@ -107,12 +107,39 @@ function skipWithDedupe(delta: number) {
   setCurrentIndexAndPlay(next < 0 ? queue.length - 1 : next % queue.length);
 }
 
+type PlayPauseAction = "play" | "pause" | "toggle";
+let lastPlayPauseAt = 0;
+function playPauseWithDedupe(
+  audio: HTMLAudioElement | null,
+  action: PlayPauseAction = "toggle"
+) {
+  if (!audio) return;
+  const now = Date.now();
+  if (now - lastPlayPauseAt < SKIP_DEDUPE_MS) return;
+  lastPlayPauseAt = now;
+
+  const shouldPlay =
+    action === "play" ? true : action === "pause" ? false : audio.paused;
+  if (shouldPlay) {
+    useMusicStore.getState().setUserGesture();
+    audio
+      .play()
+      .catch((e) =>
+        logger.error("MediaSession", "MediaSession play error:", e)
+      );
+  } else {
+    // 先同步 store 再暂停，避免被"外部抢占恢复"逻辑误判
+    useMusicStore.getState().setIsPlaying(false);
+    audio.pause();
+  }
+}
+
 declare global {
   interface Window {
     /** iOS 原生壳注入切歌：1=下一首，-1=上一首 */
     __oneMusicSkip?: (delta: number) => void;
-    /** iOS 原生壳注入播放/暂停切换（锁屏中键、线控、蓝牙） */
-    __oneMusicPlayPause?: () => void;
+    /** iOS 原生壳注入播放/暂停（锁屏中键、线控、蓝牙） */
+    __oneMusicPlayPause?: (action?: PlayPauseAction) => void;
   }
 }
 
@@ -242,23 +269,13 @@ export function useMediaSessionIntegration(
       [
         "play",
         () => {
-          useMusicStore.getState().setUserGesture();
-          const audio = audioRef.current;
-          if (!audio) return;
-          audio
-            .play()
-            .catch((e) =>
-              logger.error("MediaSession", "MediaSession play error:", e)
-            );
+          playPauseWithDedupe(audioRef.current, "play");
         },
       ],
       [
         "pause",
         () => {
-          // 先同步 store 再暂停，避免被"外部抢占恢复"逻辑误判
-          useMusicStore.getState().setIsPlaying(false);
-          const audio = audioRef.current;
-          audio?.pause();
+          playPauseWithDedupe(audioRef.current, "pause");
         },
       ],
       [
@@ -360,16 +377,8 @@ export function useMediaSessionIntegration(
 
   // iOS 原生壳的播放/暂停命令（锁屏中键、线控、蓝牙）注入调用
   useEffect(() => {
-    window.__oneMusicPlayPause = () => {
-      const state = useMusicStore.getState();
-      const audio = audioRef.current;
-      if (!audio) return;
-      if (audio.paused) {
-        state.setUserGesture();
-        void audio.play();
-      } else {
-        audio.pause();
-      }
+    window.__oneMusicPlayPause = (action: PlayPauseAction = "toggle") => {
+      playPauseWithDedupe(audioRef.current, action);
     };
     return () => {
       delete window.__oneMusicPlayPause;

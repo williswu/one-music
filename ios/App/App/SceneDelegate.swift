@@ -2,6 +2,13 @@ import UIKit
 import Capacitor
 import AVFoundation
 
+/// 注册应用内原生插件；不放在 capacitor.config.json，避免 cap sync 覆盖。
+private final class OneMusicBridgeViewController: CAPBridgeViewController {
+    override func capacitorDidLoad() {
+        bridge?.registerPluginInstance(OneMusicMediaPlugin())
+    }
+}
+
 class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     var window: UIWindow?
 
@@ -14,7 +21,7 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         try? AVAudioSession.sharedInstance().setActive(true)
 
         window = UIWindow(windowScene: windowScene)
-        let rootVC = CAPBridgeViewController()
+        let rootVC = OneMusicBridgeViewController()
         window?.rootViewController = rootVC
         window?.makeKeyAndVisible()
 

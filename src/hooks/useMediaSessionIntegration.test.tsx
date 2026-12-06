@@ -516,41 +516,56 @@ describe("useMediaSessionIntegration", () => {
   });
 
   describe("原生壳注入播放/暂停（window.__oneMusicPlayPause）", () => {
-    it("暂停时注入播放，播放时注入暂停", async () => {
-      const audio = document.createElement("audio");
-      const audioRef = {
-        current: audio,
-      } as React.RefObject<HTMLAudioElement | null>;
+    it("暂停时注入播放，播放时注入暂停，且 500ms 内重复触发被去重", async () => {
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date("2026-12-06T10:00:00Z"));
+      try {
+        const audio = document.createElement("audio");
+        const playSpy = vi.spyOn(audio, "play").mockResolvedValue(undefined);
+        const pauseSpy = vi.spyOn(audio, "pause");
+        const audioRef = {
+          current: audio,
+        } as React.RefObject<HTMLAudioElement | null>;
 
-      const container = document.createElement("div");
-      document.body.appendChild(container);
-      const root = createRoot(container);
-      function TestHarness() {
-        useMediaSessionIntegration(audioRef, null);
-        return null;
+        const container = document.createElement("div");
+        document.body.appendChild(container);
+        const root = createRoot(container);
+        function TestHarness() {
+          useMediaSessionIntegration(audioRef, null);
+          return null;
+        }
+        await act(async () => {
+          root.render(<TestHarness />);
+          await Promise.resolve();
+        });
+
+        expect(typeof window.__oneMusicPlayPause).toBe("function");
+
+        // 暂停态 → 播放
+        act(() => window.__oneMusicPlayPause?.("play"));
+        expect(playSpy).toHaveBeenCalledTimes(1);
+
+        // 500ms 内重复 pause 被去重
+        Object.defineProperty(audio, "paused", {
+          configurable: true,
+          value: false,
+        });
+        act(() => window.__oneMusicPlayPause?.("pause"));
+        expect(pauseSpy).not.toHaveBeenCalled();
+
+        // 超过 500ms 后注入暂停生效
+        vi.advanceTimersByTime(600);
+        act(() => window.__oneMusicPlayPause?.("pause"));
+        expect(pauseSpy).toHaveBeenCalledTimes(1);
+
+        act(() => {
+          root.unmount();
+        });
+        container.remove();
+        expect(window.__oneMusicPlayPause).toBeUndefined();
+      } finally {
+        vi.useRealTimers();
       }
-      await act(async () => {
-        root.render(<TestHarness />);
-        await Promise.resolve();
-      });
-
-      expect(typeof window.__oneMusicPlayPause).toBe("function");
-
-      // 暂停态 → 播放：audio.play 走 promise，jsdom 会拒绝，只需不抛
-      act(() => window.__oneMusicPlayPause?.());
-      expect(audio.paused).toBe(true);
-
-      // 播放态 → 暂停
-      Object.defineProperty(audio, "paused", { value: false });
-      const pauseSpy = vi.spyOn(audio, "pause");
-      act(() => window.__oneMusicPlayPause?.());
-      expect(pauseSpy).toHaveBeenCalled();
-
-      act(() => {
-        root.unmount();
-      });
-      container.remove();
-      expect(window.__oneMusicPlayPause).toBeUndefined();
     });
   });
 });
