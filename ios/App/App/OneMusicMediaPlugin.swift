@@ -11,12 +11,21 @@ import UIKit
 /// JS 经本插件把曲目信息、播放状态、进度推过来，命令回调经 window.__oneMusicSkip /
 /// __oneMusicPlayPause 回投 WebView（JS 侧 500ms 去重，双通道不重复触发）。
 /// CarPlay 的 CPNowPlayingTemplate 镜像的正是 MPNowPlayingInfoCenter，同样受益。
+struct CarPlayTrack: Equatable {
+    let id: String
+    let source: String
+    let title: String
+    let artist: String
+    let album: String
+}
+
 @objc(OneMusicMediaPlugin)
 class OneMusicMediaPlugin: CAPPlugin, CAPBridgedPlugin {
     public let identifier = "OneMusicMediaPlugin"
     public let jsName = "OneMusicMedia"
     public let pluginMethods: [CAPPluginMethod] = [
-        CAPPluginMethod(name: "setNowPlaying", returnType: CAPPluginReturnPromise)
+        CAPPluginMethod(name: "setNowPlaying", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "setCarPlayData", returnType: CAPPluginReturnPromise)
     ]
 
     private var commandsEnabled = false
@@ -27,6 +36,13 @@ class OneMusicMediaPlugin: CAPPlugin, CAPBridgedPlugin {
     /// SceneDelegate 在 attach 时注入的 webview；插件实例与命令生命周期分离，
     /// 命令回调需要它来回投 JS。
     static weak var sharedWebView: WKWebView?
+
+    /// CarPlay 共享列表数据（主线程读写）
+    static var carPlayQueue: [CarPlayTrack] = []
+    static var carPlayFavorites: [CarPlayTrack] = []
+    static var carPlayHistory: [CarPlayTrack] = []
+    static var carPlayCurrentIndex: Int = 0
+    static var onCarPlayDataUpdated: (() -> Void)?
 
     override func load() {
         enableCommands()
@@ -157,6 +173,43 @@ class OneMusicMediaPlugin: CAPPlugin, CAPBridgedPlugin {
 
     private func playPause(_ action: String) {
         inject("window.__oneMusicPlayPause && window.__oneMusicPlayPause('\(action)')")
+    }
+
+    @objc func setCarPlayData(_ call: CAPPluginCall) {
+        let parseList: (String) -> [CarPlayTrack] = { key in
+            guard let items = call.getArray(key, JSObject.self) else { return [] }
+            return items.compactMap { item in
+                guard let id = item["id"] as? String else { return nil }
+                return CarPlayTrack(
+                    id: id,
+                    source: item["source"] as? String ?? "",
+                    title: item["title"] as? String ?? "Unknown Track",
+                    artist: item["artist"] as? String ?? "Unknown Artist",
+                    album: item["album"] as? String ?? ""
+                )
+            }
+        }
+
+        let queue = parseList("queue")
+        let favorites = parseList("favorites")
+        let history = parseList("history")
+        let currentIndex = call.getInt("currentIndex") ?? 0
+
+        DispatchQueue.main.async {
+            OneMusicMediaPlugin.carPlayQueue = queue
+            OneMusicMediaPlugin.carPlayFavorites = favorites
+            OneMusicMediaPlugin.carPlayHistory = history
+            OneMusicMediaPlugin.carPlayCurrentIndex = currentIndex
+            OneMusicMediaPlugin.onCarPlayDataUpdated?()
+            call.resolve()
+        }
+    }
+
+    static func selectCarPlayItem(list: String, index: Int) {
+        DispatchQueue.main.async {
+            let script = "window.__oneMusicCarPlaySelect && window.__oneMusicCarPlaySelect('\(list)', \(index))"
+            OneMusicMediaPlugin.sharedWebView?.evaluateJavaScript(script, completionHandler: nil)
+        }
     }
 
     private func inject(_ script: String) {

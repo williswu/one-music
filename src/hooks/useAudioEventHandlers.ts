@@ -8,6 +8,7 @@ import { useOfflineStore } from "@/store/offline-store";
 import { MediaSession } from "@jofr/capacitor-media-session";
 import toast from "react-hot-toast";
 import { handleAutoMatch, isNeteaseSampleClip } from "@/lib/audio-match";
+import { cacheTrackAudio } from "@/lib/audio-auto-cache";
 import { logger } from "@/lib/logger";
 
 const PAUSE_CONFIRM_DELAY_MS = 200;
@@ -162,7 +163,7 @@ export function useAudioEventHandlers(
           useSourceQualityStore.getState().recordSuccess(track.source);
           useHistoryStore.getState().addToHistory(track);
 
-          // 记录远程流媒体缓存
+          // 记录远程流媒体缓存并触发原生端自动边听边存
           if (
             track.source !== "local" &&
             audio.src &&
@@ -176,6 +177,7 @@ export function useAudioEventHandlers(
               cachedAt: Date.now(),
               trackSource: track.source,
             });
+            void cacheTrackAudio(track, audio.src);
           }
         }
       },

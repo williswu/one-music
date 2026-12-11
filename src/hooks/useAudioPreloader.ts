@@ -1,6 +1,8 @@
 import { useEffect, useRef } from "react";
 import { useMusicStore } from "@/store/music-store";
 import { resolveTrackUrl } from "@/lib/audio-resolver";
+import { cacheTrackAudio } from "@/lib/audio-auto-cache";
+import { IS_NATIVE } from "@/lib/api/config";
 import { logger } from "@/lib/logger";
 
 /** 预加载触发阈值：剩余秒数 */
@@ -72,11 +74,11 @@ export function useAudioPreloader(
 
           if (!url) return;
 
-          // QQ 会话绑定且无法在浏览器侧带鉴权：仅解析 URL（写入内存缓存
-          // 供切歌快速起播），不执行 no-cors 预热，避免坏响应写进 SW
-          // 缓存、复用旧 vkey 导致切歌换源
-          if (nextTrack.source !== "qq") {
-            // 预热 SW 缓存（no-cors 避免跨域问题）
+          // 原生端直接预缓存到本地 Filesystem，弱网/隧道切歌时直接走本地文件秒播
+          if (IS_NATIVE) {
+            void cacheTrackAudio(nextTrack, url);
+          } else if (nextTrack.source !== "qq") {
+            // Web 端预热 SW 缓存（QQ 会话绑定跳过）
             await fetch(url, { mode: "no-cors" });
           }
 

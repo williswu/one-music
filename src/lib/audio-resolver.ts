@@ -2,12 +2,16 @@ import { Capacitor } from "@capacitor/core";
 import { musicApi } from "@/lib/music-api";
 import { normalizeAudioUrlForPlayback } from "@/lib/utils/audio-url";
 import { useDownloadStore } from "@/store/download-store";
+import { useAudioCacheStore } from "@/store/audio-cache-store";
 import { useOfflineStore } from "@/store/offline-store";
 import { useUrlCacheStore, buildUrlCacheKey } from "@/store/url-cache-store";
 import { retry } from "@/lib/utils";
 import { buildDownloadKey } from "@/lib/utils/download";
 import type { MusicSource, MusicTrack } from "@/types/music";
 import { IS_NATIVE } from "@/lib/api/config";
+
+/** stream-cache URL 快照的 TTL（15 分钟），避免移动网络切换后复用过期签名直链 */
+const STREAM_CACHE_TTL_MS = 15 * 60 * 1000;
 
 /**
  * 获取远程音频 URL 并带有重试机制
@@ -44,16 +48,25 @@ export async function resolveTrackUrl(
   track: MusicTrack,
   quality: number,
   options?: { forceRefresh?: boolean }
-): Promise<{ url: string; dlKey?: string }> {
+): Promise<{ url: string; dlKey?: string; cacheKey?: string }> {
   const { id: trackId, source, url_id: urlId } = track;
   const trackKey = buildUrlCacheKey(source, trackId, urlId, String(quality));
   const forceRefresh = options?.forceRefresh ?? false;
 
-  // Native 本地下载资源
+  // Native 本地下载资源 & 自动边听边存缓存
   if (IS_NATIVE && source !== "local") {
     const dlKey = buildDownloadKey(source, trackId);
     const uri = useDownloadStore.getState().getUri(dlKey);
     if (uri) return { url: Capacitor.convertFileSrc(uri), dlKey };
+
+    if (!forceRefresh) {
+      const cachedUri = useAudioCacheStore.getState().getValidUri(dlKey);
+      if (cachedUri) {
+        return { url: Capacitor.convertFileSrc(cachedUri), cacheKey: dlKey };
+      }
+    } else {
+      void useAudioCacheStore.getState().removeRecord(dlKey);
+    }
   }
 
   // 内存缓存
@@ -68,12 +81,15 @@ export async function resolveTrackUrl(
   }
 
   // 离线缓存（校验 trackSource 防止不同音源同 ID 命中旧缓存）
-  // stream-cache 记录的是播放地址快照，恢复播放时可能已过期
+  // stream-cache 记录的是播放地址快照，超过 TTL 或强刷时视为过期
   const offlineRecord = useOfflineStore.getState().records?.[trackId];
+  const isStreamCacheExpired =
+    offlineRecord?.source === "stream-cache" &&
+    (forceRefresh || Date.now() - offlineRecord.cachedAt > STREAM_CACHE_TTL_MS);
   if (
     offlineRecord &&
     offlineRecord.trackSource === source &&
-    !(forceRefresh && offlineRecord.source === "stream-cache")
+    !isStreamCacheExpired
   ) {
     return { url: normalizeAudioUrlForPlayback(offlineRecord.url) };
   }

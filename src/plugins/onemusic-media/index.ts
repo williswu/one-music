@@ -9,6 +9,14 @@ import { registerPlugin } from "@capacitor/core";
  * __oneMusicPlayPause 回投 WebView。JS 只需把曲目信息、播放状态与进度
  * 推给 setNowPlaying；Web / Android 无实现，调用前必须过 isOneMusicMediaSupported()。
  */
+export interface CarPlayTrackItem {
+  id: string;
+  source: string;
+  title: string;
+  artist: string;
+  album?: string;
+}
+
 export interface OneMusicMediaPlugin {
   /** 推送锁屏播控信息；重复调用幂等覆盖 */
   setNowPlaying(options: {
@@ -22,6 +30,14 @@ export interface OneMusicMediaPlugin {
     duration?: number;
     /** 封面图，与 MediaSession artwork 同构 */
     artwork?: { src: string }[];
+  }): Promise<void>;
+
+  /** 推送 CarPlay 车机列表数据（队列 / 我喜欢 / 最近播放） */
+  setCarPlayData?(options: {
+    queue: CarPlayTrackItem[];
+    favorites: CarPlayTrackItem[];
+    history: CarPlayTrackItem[];
+    currentIndex: number;
   }): Promise<void>;
 }
 

@@ -3,6 +3,7 @@ import { getProxyUrl, isProxyUrl } from "@/lib/api";
 import { useMusicStore } from "@/store/music-store";
 import { useSourceQualityStore } from "@/store/source-quality-store";
 import { useDownloadStore } from "@/store/download-store";
+import { useAudioCacheStore } from "@/store/audio-cache-store";
 import { useOfflineStore } from "@/store/offline-store";
 import { useUrlCacheStore, buildUrlCacheKey } from "@/store/url-cache-store";
 import { buildDownloadKey } from "@/lib/utils/download";
@@ -13,7 +14,7 @@ import { logger } from "@/lib/logger";
 import { resolveTrackUrl } from "@/lib/audio-resolver";
 import { IS_NATIVE } from "@/lib/api/config";
 
-const AUDIO_READY_TIMEOUT = 8000;
+const AUDIO_READY_TIMEOUT = 15000;
 type FallbackStage = "none" | "proxy" | "final";
 
 /** 校验歌曲在当前网络/缓存状态下是否可播 */
@@ -25,7 +26,10 @@ function isTrackPlayable(
 
   if (IS_NATIVE) {
     const downloadKey = buildDownloadKey(track.source, track.id);
-    return useDownloadStore.getState().hasRecord(downloadKey);
+    return (
+      useDownloadStore.getState().hasRecord(downloadKey) ||
+      Boolean(useAudioCacheStore.getState().getValidUri(downloadKey))
+    );
   }
 
   return Boolean(useOfflineStore.getState().records?.[track.id]);
@@ -197,14 +201,14 @@ export function useAudioTrackLoader(
           { forceRefresh: isRecovery }
         );
         // 同步到 remoteUrlRef 以支持代理备用线路容灾
-        if (result.url && !result.dlKey) {
+        if (result.url && !result.dlKey && !result.cacheKey) {
           remoteUrlRef.current = result.url;
         }
         return result;
       };
 
       try {
-        const { url: primaryUrl, dlKey } = await resolveOptimalUrl();
+        const { url: primaryUrl, dlKey, cacheKey } = await resolveOptimalUrl();
 
         // 离线无资源容灾跳过
         if (!primaryUrl && !navigator.onLine && source !== "local") {
@@ -231,6 +235,23 @@ export function useAudioTrackLoader(
         } catch (err) {
           if (err instanceof DOMException && err.name === "NotAllowedError")
             throw err;
+
+          // 本地自动缓存文件损坏/失效时清理并回退到在线播放
+          if (cacheKey) {
+            await useAudioCacheStore.getState().removeRecord(cacheKey);
+            if (navigator.onLine) {
+              const fresh = await resolveTrackUrl(
+                currentTrack,
+                parseInt(quality, 10),
+                { forceRefresh: true }
+              );
+              if (fresh.url) {
+                remoteUrlRef.current = fresh.url;
+                await play(fresh.url);
+                return;
+              }
+            }
+          }
 
           // 本地文件失效退化为网络
           if (

@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { useMusicStore } from "@/store/music-store";
+import { useHistoryStore } from "@/store/history-store";
 import {
   MediaSession,
   type ActionHandlerOptions,
@@ -140,6 +141,11 @@ declare global {
     __oneMusicSkip?: (delta: number) => void;
     /** iOS 原生壳注入播放/暂停（锁屏中键、线控、蓝牙） */
     __oneMusicPlayPause?: (action?: PlayPauseAction) => void;
+    /** CarPlay 车机点击列表项播放 */
+    __oneMusicCarPlaySelect?: (
+      list: "queue" | "favorites" | "history",
+      index: number
+    ) => void;
   }
 }
 
@@ -432,4 +438,59 @@ export function useMediaSessionIntegration(
       });
     };
   }, [currentTrack, sanitizedArtwork, audioRef]);
+
+  // CarPlay 车机列表数据同步与点播回投
+  const queue = useMusicStore((s) => s.queue);
+  const currentIndex = useMusicStore((s) => s.currentIndex);
+  const history = useHistoryStore((s) => s.history);
+
+  useEffect(() => {
+    window.__oneMusicCarPlaySelect = (list, index) => {
+      const musicState = useMusicStore.getState();
+      musicState.setUserGesture();
+      if (list === "queue") {
+        if (index >= 0 && index < musicState.queue.length) {
+          musicState.setCurrentIndexAndPlay(index);
+        }
+        return;
+      }
+      if (list === "favorites") {
+        const activeFavs = musicState.favorites.filter((t) => !t.is_deleted);
+        const track = activeFavs[index];
+        if (track) musicState.playTrackAsNext(track);
+        return;
+      }
+      if (list === "history") {
+        const track = useHistoryStore.getState().history[index];
+        if (track) musicState.playTrackAsNext(track);
+      }
+    };
+    return () => {
+      delete window.__oneMusicCarPlaySelect;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!IS_NATIVE || typeof OneMusicMedia.setCarPlayData !== "function") {
+      return;
+    }
+    const toItems = (tracks: typeof queue) =>
+      tracks.slice(0, 50).map((t) => ({
+        id: t.id,
+        source: t.source,
+        title: t.name || "Unknown Track",
+        artist: t.artist?.join("/") || "Unknown Artist",
+        album: t.album || "",
+      }));
+
+    const activeFavorites = favorites.filter((t) => !t.is_deleted);
+    void OneMusicMedia.setCarPlayData({
+      queue: toItems(queue),
+      favorites: toItems(activeFavorites),
+      history: toItems(history),
+      currentIndex,
+    }).catch((e) =>
+      logger.error("MediaSession", "OneMusicMedia setCarPlayData error:", e)
+    );
+  }, [queue, currentIndex, favorites, history]);
 }
