@@ -1,6 +1,7 @@
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
 import { z } from "zod";
 import { zValidator } from "@hono/zod-validator";
+import { SYNC_KEY_PREFIX } from "@otter-music/shared";
 import { signJWT, signUserJWT, verifyJWT } from "@utils/auth";
 import { hashPassword, verifyPassword } from "@utils/password";
 
@@ -199,9 +200,13 @@ authRoutes.post(
   }
 );
 
-// 会话恢复：客户端带 Bearer <user token> 或 user_auth cookie，换回 syncKey
-authRoutes.get("/me", async (c) => {
-  const env = c.env;
+function clearUserCookie(c: { req: { url: string } }) {
+  return userCookie("", c).replace("Max-Age=2592000", "Max-Age=0");
+}
+
+async function authenticateUser(
+  c: Context<{ Bindings: Env }>
+): Promise<{ email: string; record: AccountRecord } | Response> {
   const bearer = c.req.header("Authorization")?.match(/^Bearer\s+(\S+)$/)?.[1];
   const cookieToken = c.req
     .header("Cookie")
@@ -210,23 +215,58 @@ authRoutes.get("/me", async (c) => {
   if (!token) return fail(c, "Unauthorized", 401);
 
   try {
-    const { payload } = await verifyJWT(token, env.PASSWORD || "secret");
+    const { payload } = await verifyJWT(token, c.env.PASSWORD || "secret");
     if (payload.typ !== "user" || typeof payload.sub !== "string") {
       return fail(c, "Unauthorized", 401);
     }
-    const record = await readAccount(env.oh_file_url, payload.sub);
+    const record = await readAccount(c.env.oh_file_url, payload.sub);
     if (!record) return fail(c, "账号不存在", 404);
-    return ok(c, { email: payload.sub, syncKey: record.syncKey });
+    return { email: payload.sub, record };
   } catch {
     return fail(c, "Unauthorized", 401);
   }
+}
+
+// 会话恢复：客户端带 Bearer <user token> 或 user_auth cookie，换回 syncKey
+authRoutes.get("/me", async (c) => {
+  const auth = await authenticateUser(c);
+  if (auth instanceof Response) return auth;
+  return ok(c, { email: auth.email, syncKey: auth.record.syncKey });
 });
 
 // 退出用户会话（清 user_auth cookie；syncKey 留在客户端本地）
 authRoutes.post("/user-logout", (c) => {
-  c.header(
-    "Set-Cookie",
-    userCookie("", c).replace("Max-Age=2592000", "Max-Age=0")
-  );
+  c.header("Set-Cookie", clearUserCookie(c));
   return ok(c, null, "已退出登录", 200);
 });
+
+// 注销账号（Guideline 5.1.1(v)）：鉴权 + 校验密码 + 级联删账号与同步数据 + 清 Cookie
+authRoutes.delete(
+  "/account",
+  zValidator(
+    "json",
+    z.object({
+      password: z.string().min(1, "请输入密码").max(72),
+    })
+  ),
+  async (c) => {
+    const auth = await authenticateUser(c);
+    if (auth instanceof Response) return auth;
+
+    const { password } = c.req.valid("json");
+    if (!(await verifyPassword(password, auth.record.passwordHash))) {
+      return fail(c, "密码错误", 401);
+    }
+
+    const kv = c.env.oh_file_url;
+    await Promise.all([
+      kv.delete(`${ACCOUNT_PREFIX}${auth.email}`),
+      auth.record.syncKey
+        ? kv.delete(`${SYNC_KEY_PREFIX}${auth.record.syncKey}`)
+        : Promise.resolve(),
+    ]);
+
+    c.header("Set-Cookie", clearUserCookie(c));
+    return ok(c, null, "账号已注销", 200);
+  }
+);

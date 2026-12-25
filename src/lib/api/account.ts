@@ -39,3 +39,15 @@ export const accountLogout = (token: string) =>
     method: "POST",
     headers: { Authorization: `Bearer ${token}` },
   }).catch(() => undefined);
+
+export const accountDelete = (token: string, password: string) =>
+  unwrap<null>(
+    fetchWithTimeout(`${authUrl()}/account`, {
+      method: "DELETE",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({ password }),
+    })
+  );

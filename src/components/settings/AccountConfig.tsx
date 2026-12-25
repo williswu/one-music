@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { LogIn, LogOut, User, Loader2 } from "lucide-react";
+import { LogIn, LogOut, User, Loader2, Trash2 } from "lucide-react";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import {
@@ -16,6 +16,7 @@ import {
   accountRegister,
   accountLogin,
   accountLogout,
+  accountDelete,
 } from "@/lib/api/account";
 import { toastUtils } from "@/lib/utils/toast";
 
@@ -42,11 +43,18 @@ export function AccountConfig() {
   const [emailInput, setEmailInput] = useState("");
   const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [deletePassword, setDeletePassword] = useState("");
+  const [deleting, setDeleting] = useState(false);
 
   const resetForm = () => {
     setEmailInput("");
     setPassword("");
     setMode("login");
+  };
+
+  const resetDeleteForm = () => {
+    setDeletePassword("");
   };
 
   const handleSubmit = async () => {
@@ -78,6 +86,28 @@ export function AccountConfig() {
     toastUtils.success("已退出登录");
   };
 
+  const handleDeleteAccount = async () => {
+    if (!deletePassword) return;
+    if (!token) {
+      toastUtils.error("登录状态已失效，请重新登录后再试");
+      return;
+    }
+    setDeleting(true);
+    try {
+      await accountDelete(token, deletePassword);
+      clearAccount();
+      const { useSyncStore } = await import("@/store/sync-store");
+      useSyncStore.getState().clearSyncConfig();
+      toastUtils.success("账号及云端同步数据已永久注销");
+      setDeleteOpen(false);
+      resetDeleteForm();
+    } catch (e) {
+      toastUtils.error(extractErrorMessage(e));
+    } finally {
+      setDeleting(false);
+    }
+  };
+
   return (
     <>
       <SettingItem
@@ -86,16 +116,29 @@ export function AccountConfig() {
         subtitle={email ? `已登录: ${email}` : "邮箱登录后收藏与歌单自动云同步"}
         action={
           email ? (
-            <button
-              onClick={(e) => {
-                e.stopPropagation();
-                handleLogout();
-              }}
-              className="text-muted-foreground hover:text-foreground p-2"
-              aria-label="退出登录"
-            >
-              <LogOut className="h-4 w-4" />
-            </button>
+            <div className="flex items-center gap-1">
+              <Button
+                variant="ghost"
+                size="sm"
+                className="text-destructive hover:text-destructive"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setDeleteOpen(true);
+                }}
+              >
+                注销账号
+              </Button>
+              <button
+                onClick={(e) => {
+                  e.stopPropagation();
+                  handleLogout();
+                }}
+                className="text-muted-foreground hover:text-foreground p-2"
+                aria-label="退出登录"
+              >
+                <LogOut className="h-4 w-4" />
+              </button>
+            </div>
           ) : (
             <Button
               variant="outline"
@@ -109,7 +152,7 @@ export function AccountConfig() {
             </Button>
           )
         }
-        onClick={email ? undefined : () => setOpen(true)}
+        onClick={email ? () => setDeleteOpen(true) : () => setOpen(true)}
       />
 
       <Drawer
@@ -165,6 +208,56 @@ export function AccountConfig() {
               {loading && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
               <LogIn className="mr-2 h-4 w-4" />
               {mode === "login" ? "登录" : "注册并登录"}
+            </Button>
+          </DrawerFooter>
+        </DrawerContent>
+      </Drawer>
+
+      <Drawer
+        open={deleteOpen}
+        onOpenChange={(next) => {
+          setDeleteOpen(next);
+          if (!next) resetDeleteForm();
+        }}
+      >
+        <DrawerContent className="max-h-[85vh]">
+          <DrawerHeader>
+            <DrawerTitle className="text-destructive">注销账号</DrawerTitle>
+            <DrawerDescription>
+              将永久删除账号 {email}{" "}
+              及云端同步数据，且不可恢复。请输入当前密码确认。
+            </DrawerDescription>
+          </DrawerHeader>
+          <div className="space-y-3 px-4 pb-4">
+            <Input
+              type="password"
+              autoComplete="current-password"
+              placeholder="请输入当前密码确认"
+              value={deletePassword}
+              onChange={(e) => setDeletePassword(e.target.value)}
+              onKeyDown={(e) => e.key === "Enter" && handleDeleteAccount()}
+            />
+          </div>
+          <DrawerFooter className="gap-2 pt-0">
+            <Button
+              variant="destructive"
+              onClick={handleDeleteAccount}
+              disabled={deleting || !deletePassword}
+              className="h-11"
+            >
+              {deleting ? (
+                <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+              ) : (
+                <Trash2 className="mr-2 h-4 w-4" />
+              )}
+              确认永久注销
+            </Button>
+            <Button
+              variant="ghost"
+              onClick={() => setDeleteOpen(false)}
+              disabled={deleting}
+            >
+              取消
             </Button>
           </DrawerFooter>
         </DrawerContent>
