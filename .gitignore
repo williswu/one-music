@@ -40,6 +40,9 @@ android/captures/
 
 # Capacitor Android 构建产物
 android/app/src/main/assets/public/
+# Capacitor iOS 构建产物
+ios/build/
+ios/App/App/public/
 tsconfig.tsbuildinfo
 
 # AI

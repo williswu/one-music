@@ -21,6 +21,7 @@
     "cap:add:android": "npx cap add android",
     "cap:sync:android": "npm run build && npx cap sync android",
     "cap:sync:android:release": "npm run build && npx cap sync android",
+    "cap:sync:ios": "CAP_APP_ID=com.danchen.onemusic npx cap sync ios",
     "cap:open:android": "npx cap open android",
     "cap:update:android": "npx cap update android",
     "version": "node scripts/update-mobile-version.js && git add android/app/build.gradle",

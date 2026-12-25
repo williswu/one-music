@@ -103,3 +103,10 @@ Android 原生返回键与 Web 端 Esc 由 `RootLayout` 统一拦截，转发到
 
 - dnd-kit拖拽排序需要确保`touch-none select-none`,避免移动端选中逻辑拦截了拖拽逻辑
 - 避免把 store 都放到 music-store
+
+## iOS 构建与上架规范
+
+- **Node >= 22 要求**：Capacitor CLI 8.x 必须使用 Node >= 22（本机需将 `/Users/weiwu/.nvm/versions/node/v24.18.0/bin` 置于 `PATH` 前端），再执行 `npm run build && npx cap sync ios`。
+- **Lint 范围**：本地存在 `ios/build/` 产物时，`eslint.config.js` 需忽略 `ios/`（或清理 `ios/build/`），避免 `npm run lint` 误扫 `native-bridge.js` 报错。
+- **Bundle ID 一致性**：保持 `capacitor.config.ts` / `ios/App/App/capacitor.config.json` 的 `appId` 与 Xcode `PRODUCT_BUNDLE_IDENTIFIER`（`com.danchen.onemusic`）一致。
+- **Entitlements 与隐私**：详见 `.agents/rules/ios-release-hygiene.md`；打包前核对 `ios/App/App/App.entitlements`（如 `com.apple.developer.carplay-audio`）是否已由对应 `.mobileprovision` 授权，并确保 `PrivacyInfo.xcprivacy` 与账号注销/隐私政策（`https://www.szdanchen.cn/privacy/#onemusic`、`support@szdanchen.cn`）对齐。

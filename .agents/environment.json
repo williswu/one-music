@@ -1,0 +1,18 @@
+{
+  "runtime": {
+    "node": "22"
+  },
+  "setup": ["npm ci"],
+  "checks": [
+    "npm run lint",
+    "npm run typecheck",
+    "npx vitest run",
+    "npm run build"
+  ],
+  "notes": {
+    "postinstall": "npm ci 会自动执行 patch-package 应用 patches/@jofr+capacitor-media-session+4.0.0.patch",
+    "nodeRequirement": "Node >= 22（与 .github/workflows/ci.yml 及 Capacitor 8.x 一致）",
+    "localOnly": "ios/ 原生构建、签名与 xcrun altool 上传仅在本机 macOS 配合 Remote Control 执行",
+    "secrets": "云端部署或外部 API 调用所需 PASSWORD / GITHUB_TOKEN / CLOUDFLARE_API_TOKEN 请配置到 Network secrets"
+  }
+}
